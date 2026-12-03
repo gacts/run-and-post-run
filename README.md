@@ -8,7 +8,7 @@
 [![Build Status][badge_build]][link_build]
 [![License][badge_license]][link_license]
 
-A simple GitHub action that allows you to execute commands on place and in post-run, once a workflow job has ended.
+A simple GitHub Action that allows you to execute commands on place and in post-run, once a workflow job has ended.
 
 [Linked GitHub issue][community_issue].
 
@@ -19,7 +19,7 @@ jobs:
   run-some-action:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run this action
         uses: gacts/run-and-post-run@v1
@@ -85,15 +85,11 @@ This is open-source software licensed under the [MIT License][link_license].
 [badge_build]:https://img.shields.io/github/actions/workflow/status/gacts/run-and-post-run/tests.yml?branch=main&maxAge=30
 [badge_release_version]:https://img.shields.io/github/release/gacts/run-and-post-run.svg?maxAge=30
 [badge_license]:https://img.shields.io/github/license/gacts/run-and-post-run.svg?longCache=true
-[badge_release_date]:https://img.shields.io/github/release-date/gacts/run-and-post-run.svg?maxAge=180
-[badge_commits_since_release]:https://img.shields.io/github/commits-since/gacts/run-and-post-run/latest.svg?maxAge=45
 [badge_issues]:https://img.shields.io/github/issues/gacts/run-and-post-run.svg?maxAge=45
 [badge_pulls]:https://img.shields.io/github/issues-pr/gacts/run-and-post-run.svg?maxAge=45
-
 [link_build]:https://github.com/gacts/run-and-post-run/actions
 [link_license]:https://github.com/gacts/run-and-post-run/blob/main/LICENSE
 [link_issues]:https://github.com/gacts/run-and-post-run/issues
 [link_create_issue]:https://github.com/gacts/run-and-post-run/issues/new
 [link_pulls]:https://github.com/gacts/run-and-post-run/pulls
-
 [community_issue]:https://github.com/orgs/community/discussions/26743
