@@ -1,1 +1,1 @@
-import{i as e,n as t,r as n,t as r}from"./shared-common.mjs";try{await n(t(r.run),r.shell)}catch(t){e(t instanceof Error?t.message:String(t))}export{};
+import{i as e,n as t,r as n,t as r}from"./shared-common.mjs";t(n(`run`),n(`shell`),r()).catch(e);export{};
