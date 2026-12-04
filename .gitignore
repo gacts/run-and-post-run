@@ -21,3 +21,5 @@ AGENTS.md
 /tmp
 logs
 *.log
+.vitest/
+coverage
