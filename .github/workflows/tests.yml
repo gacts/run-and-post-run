@@ -26,6 +26,16 @@ jobs:
         with: {fetch-depth: 0}
       - uses: gacts/gitleaks@v1
 
+  test:
+    name: Run unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version-file: ./package.json, cache: 'npm'}
+      - run: npm ci --no-audit
+      - run: npm run test
+
   dist-built:
     name: Check distributive built state
     runs-on: ubuntu-latest
@@ -35,12 +45,26 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: {node-version-file: ./package.json, cache: 'npm'}
-      - run: npm install -dd --no-audit
+      - run: npm ci --no-audit
       - run: npm run build
       - uses: actions/upload-artifact@v7
         with: {name: dist, path: ./dist/, retention-days: 1}
       - id: state
         run: echo "changed=`git diff --diff-filter=ACMUXTR --name-only | grep dist/ > /dev/null && echo 'true' || echo 'false'`" >> $GITHUB_OUTPUT
+
+  uploader-built:
+    name: Build uploader
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version-file: ./test_uploader/package.json, cache: 'npm'}
+      - run: |
+          npm ci --no-audit
+          npm run build
+        working-directory: ./test_uploader
+      - uses: actions/upload-artifact@v7
+        with: {name: uploader, path: ./test_uploader/dist, retention-days: 1}
 
   commit-and-push-fresh-dist:
     name: Commit and push fresh distributive
@@ -58,75 +82,185 @@ jobs:
         with: {commit_message: Automatic distributive rebuild}
 
   run-this-action:
-    name: Run action
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu, windows, macos]
+    name: Run action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}-latest
+    needs: [dist-built, uploader-built]
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {name: uploader, path: ./test_uploader/dist/}
 
+      # Placed before the test steps because `./test_uploader` performs the upload
+      # in its `post` step, and GitHub Actions executes `post` steps in reverse (LIFO) order.
+      - name: Upload test artifact
+        uses: ./test_uploader
+        with:
+          name: output_${{ matrix.os }}.txt
+          file: output_${{ matrix.os }}.txt
+
+      ###################################################################
+      #                                                                 #
+      # Run and post run action tests.                                  #
+      #                                                                 #
+      # Note: all tee and file writing is done to ensure                #
+      # that the output is captured in the artifact for later assertion #
+      #                                                                 #
+      ###################################################################
       - name: Run this action
         uses: ./
         with:
           run: echo "First"
-              "(can be multiline)"
+            "(can be multiline)" | tee -a output_${{ matrix.os }}.txt
           post: |
-            echo "First post"
-            echo "(can run multiply commands)"
+            echo "First post" | tee -a output_${{ matrix.os }}.txt
+            echo "(can run multiply commands)" | tee -a output_${{ matrix.os }}.txt
 
       - name: Post only
         uses: ./
         with:
-          post: echo "Second post"
+          post: echo "Second post" | tee -a output_${{ matrix.os }}.txt
 
+      # Empty `shell` falls back to the platform default ('pwsh' on Windows, 'sh' on Unix).
       - name: Execute without shell
         uses: ./
         with:
           shell: ''
-          run: echo foo
-          post: echo bar
+          run: echo foo | tee -a output_${{ matrix.os }}.txt
+          post: echo bar | tee -a output_${{ matrix.os }}.txt
 
       - name: Environment variables
         uses: ./
-        env: { ENV_VAR: 'value123' }
+        env: {ENV_VAR: 'value123'}
         with:
           run: echo "$ENV_VAR" > ./test_env_var.txt
-          post: if grep -q value123 ./test_env_var.txt; then echo "Test passed"; else exit 1; fi
+          post: cat ./test_env_var.txt | tee -a output_${{ matrix.os }}.txt
 
       - name: Inline variables
         uses: ./
         with:
           run: |
-            INLINE_VAR="value123" ; \
-            echo $INLINE_VAR; \
-            if [ "$INLINE_VAR" = "value123" ]; then echo "Test passed"; else exit 1; fi
-            echo "SHARED_VAR=value" >> $GITHUB_ENV
+            INLINE_VAR="value123"
+            echo $INLINE_VAR
+            echo "SHARED_VAR=value" >> "$GITHUB_ENV"
           post: |
-            echo "${{ env.SHARED_VAR }}"
-            if [ "${{ env.SHARED_VAR }}" = "value" ]; then echo "Test passed"; else exit 1; fi
+            echo "post=${{ env.SHARED_VAR }}" | tee -a output_${{ matrix.os }}.txt
 
       - name: Multiline with line breaks
         uses: ./
         with:
-          run: |
-            ls \
-              -la \
-              /tmp /opt \
-                /bin
-            cat /etc/passwd
-          post: echo "Foo"
-            echo "bar"
-            echo baz \ blah \
-              boom
+          post: echo baz \ blah \
+            boom | tee -a output_${{ matrix.os }}.txt
 
       - name: Change post shell
         uses: ./
         with:
-          run: if [ "$0" = "/usr/bin/sh" ]; then echo "Test passed"; else exit 1; fi
-          shell: sh
-          post: if [ "$0" = "/usr/bin/bash" ]; then echo "Test passed"; else exit 1; fi
-          post-shell: bash
+          run: print("python")
+          shell: python
+          post: |
+            print("post python")
+            with open("output_${{ matrix.os }}.txt", "a") as fp:
+                fp.write("post python shell\n")
+          post-shell: python
 
       - name: Post run condition
         uses: ./
         with:
           run: echo "Use job.status variable to check the job status (success, failure or cancelled)"
-          post: if [ "${{ job.status }}" = "success" ]; then echo "Test passed"; else exit 1; fi
+          post: if [ "${{ job.status }}" = "success" ]; then echo "Test passed" | tee -a output_${{ matrix.os }}.txt; else exit 1; fi
+
+      - name: Group of log lines
+        uses: ./
+        with:
+          post: |
+            echo "::group::My title" | tee -a output_${{ matrix.os }}.txt
+            echo "Inside group" | tee -a output_${{ matrix.os }}.txt
+            echo "::endgroup::" | tee -a output_${{ matrix.os }}.txt
+
+      - name: windows-cmd
+        uses: ./
+        if: ${{ matrix.os == 'windows' }}
+        with:
+          post: echo "Windows cmd" & echo Windows cmd>> output_${{ matrix.os }}.txt
+          shell: cmd
+
+      - name: windows-pwsh
+        uses: ./
+        with:
+          post: Write-Output "Windows pwsh" | Tee-Object -FilePath output_${{ matrix.os }}.txt -Append
+          shell: pwsh
+
+      # Standard GitHub Actions `run` step to verify execution order and parity with `shell: python`.
+      - name: example run
+        shell: python
+        run: |
+            print("Hello world")
+            print("This is a test")
+            with open("output_${{ matrix.os }}.txt", "a") as fp:
+                  fp.write("post python run\n")
+
+  assert-artifact:
+    name: Assert run-and-post-run outputs
+    runs-on: ubuntu-latest
+    needs: [run-this-action]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: output_*.txt
+          path: ./test_artifact/
+          merge-multiple: true
+      - name: Assert nix outputs
+        shell: bash
+        run: |
+          IFS='' read -r -d '' NIX_TEXT << 'EOF' || true
+          First (can be multiline)
+          foo
+          post python run
+          Windows pwsh
+          ::group::My title
+          Inside group
+          ::endgroup::
+          Test passed
+          post python shell
+          baz  blah  boom
+          post=value
+          value123
+          bar
+          Second post
+          First post
+          (can run multiply commands)
+          EOF
+
+          for os in ubuntu macos; do
+            echo "Checking output_${os}.txt"
+            diff -u <(printf '%s' "$NIX_TEXT") "./test_artifact/output_${os}.txt"
+          done
+      - name: Assert windows outputs
+        shell: bash
+        run: |
+         IFS='' read -r -d '' WIN_TEXT << 'EOF' || true
+         First (can be multiline)
+         foo
+         post python run
+         Windows pwsh
+         Windows cmd
+         ::group::My title
+         Inside group
+         ::endgroup::
+         Test passed
+         post python shell
+         baz  blah  boom
+         post=value
+         value123
+         bar
+         Second post
+         First post
+         (can run multiply commands)
+         EOF
+
+         tr -d '\r' < "./test_artifact/output_windows.txt" > "./test_artifact/output_windows_fixed.txt"
+         diff -u <(printf '%s' "$WIN_TEXT") "./test_artifact/output_windows_fixed.txt"

@@ -1,1 +1,1 @@
-import{i as e,n as t,r as n,t as r}from"./shared-common.mjs";try{await n(t(r.post),r.postShell?r.postShell:r.shell)}catch(t){e(t instanceof Error?t.message:String(t))}export{};
+import{r as e,t}from"./shared-common.mjs";t().catch(e);export{};

@@ -1,0 +1,17 @@
+{
+  "name": "test_uploader",
+  "version": "1.0.0",
+  "description": "",
+  "type": "module",
+  "scripts": {
+    "build": "npx tsc --noEmit && npx rolldown -c rolldown.config.ts"
+  },
+  "dependencies": {
+    "@actions/artifact": "^6.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "rolldown": "^1.4.0",
+    "typescript": "^7.0.2"
+  }
+}
