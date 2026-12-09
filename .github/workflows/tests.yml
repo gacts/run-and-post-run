@@ -26,6 +26,16 @@ jobs:
         with: {fetch-depth: 0}
       - uses: gacts/gitleaks@v1
 
+  test:
+    name: Run unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version-file: ./package.json, cache: 'npm'}
+      - run: npm ci --no-audit
+      - run: npm run test
+
   dist-built:
     name: Check distributive built state
     runs-on: ubuntu-latest
@@ -35,7 +45,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: {node-version-file: ./package.json, cache: 'npm'}
-      - run: npm install -dd --no-audit
+      - run: npm ci --no-audit
       - run: npm run build
       - uses: actions/upload-artifact@v7
         with: {name: dist, path: ./dist/, retention-days: 1}
@@ -120,9 +130,9 @@ jobs:
       - name: Change post shell
         uses: ./
         with:
-          run: if [ "$0" = "/usr/bin/sh" ]; then echo "Test passed"; else exit 1; fi
+          run: if [ "$(ps -p $$ -o comm=)" = "sh" ]; then echo "Test passed"; else ps -p $$ -o comm= && exit 1; fi
           shell: sh
-          post: if [ "$0" = "/usr/bin/bash" ]; then echo "Test passed"; else exit 1; fi
+          post: if [ "$(ps -p $$ -o comm=)" = "bash" ]; then echo "Test passed"; else ps -p $$ -o comm= && exit 1; fi
           post-shell: bash
 
       - name: Post run condition
@@ -130,3 +140,40 @@ jobs:
         with:
           run: echo "Use job.status variable to check the job status (success, failure or cancelled)"
           post: if [ "${{ job.status }}" = "success" ]; then echo "Test passed"; else exit 1; fi
+
+      - name: Group of log lines
+        uses: ./
+        with:
+          post: |
+            echo "::group::My title"
+            echo "Inside group"
+            echo "::endgroup::"
+
+      - name: windows-pwsh
+        uses: ./
+        with:
+          post: Write-Output "Windows pwsh"
+          shell: pwsh
+
+      - name: python run
+        shell: python
+        run: |
+            print("Hello world")
+            print("This is a test")
+
+      - name: real script run
+        uses: ./
+        with:
+          post: |
+            mkdir -p ./some/dir
+            echo "Hello world" > ./some/dir/test.txt
+            cd ./some/dir
+            cat test.txt
+            diff <(echo "Hello world") test.txt
+
+      - name: windows-cmd
+        uses: ./
+        if: ${{ matrix.os == 'windows' }}
+        with:
+          post: echo "Windows cmd"
+          shell: cmd

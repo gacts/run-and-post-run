@@ -1,11 +1,4 @@
-import { setFailed } from '@actions/core'
-import { input, joinMultilineCommands, runCommands } from './common'
+import { collectOptions, runCommand } from './common.ts'
+import { getInput, setFailed } from '@actions/core'
 
-/**
- * Main entrypoint - run the `run` commands in place.
- */
-try {
-  await runCommands(joinMultilineCommands(input.run), input.shell)
-} catch (err) {
-  setFailed(err instanceof Error ? err.message : String(err))
-}
+runCommand(getInput('run'), getInput('shell'), collectOptions()).catch(setFailed)

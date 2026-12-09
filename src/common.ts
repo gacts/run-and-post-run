@@ -1,67 +1,179 @@
-import { getInput, getMultilineInput, info } from '@actions/core'
-import { exec, type ExecOptions } from '@actions/exec'
-import process from 'process'
+import { EOL } from 'node:os'
+import { env as processEnv } from 'node:process'
 
-// read action inputs
-export const input = {
-  run: getMultilineInput('run'),
-  post: getMultilineInput('post', { required: true }),
-  workingDirectory: getInput('working-directory'),
-  shell: getInput('shell'),
-  postShell: getInput('post-shell'),
-} as const
+import parseStringArgs from './string-argv.ts'
+import createTmpFile from './tmpfile.ts'
 
-/**
- * Merge lines joined by a trailing backslash into single commands.
- */
-export const joinMultilineCommands = (commands: Array<string>): Array<string> => {
-  const result: Array<string> = []
-  const buf: Array<string> = []
-  const re = /\\\s*$/ // trailing backslash = line continuation
+import * as core from '@actions/core' // https://github.com/actions/toolkit/tree/main/packages/core
+import { exec, type ExecOptions } from '@actions/exec' // https://github.com/actions/toolkit/tree/main/packages/exec
 
-  for (const cmd of commands) {
-    buf.push(cmd.replace(re, '')) // strip the continuation, accumulate
+export interface Options {
+  workingDirectory: string
+  verbose: boolean
+}
 
-    if (!re.test(cmd)) {
-      // line does not continue -> flush the buffer as one command
-      result.push(buf.join(' '))
-      buf.length = 0
-    }
+export function collectOptions(): Options {
+  return {
+    workingDirectory: core.getInput('working-directory'),
+    verbose: core.getBooleanInput('verbose'),
   }
-
-  return result
 }
 
 /**
- * Run commands sequentially.
- *
- * `exec()` rejects on a non-zero exit code, so a failing command aborts the sequence and propagates as a thrown
- * error to the caller.
+ * Write commands to a temporary script file and execute them with the resolved shell,
+ * mirroring the official GitHub Actions `run` step behavior.
  */
-export const runCommands = async (commands: Array<string>, shell: string): Promise<void> => {
-  const options: ExecOptions = {
+export async function runCommand(
+  commands: string,
+  shell: string,
+  input: Options,
+  di = { executor: exec, tmp: createTmpFile }
+): Promise<void> {
+  const options = {
     cwd: input.workingDirectory || process.env.GITHUB_WORKSPACE || process.cwd(),
-    // drop undefined values to satisfy exec's Record<string, string> env type
-    env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
-    silent: true, // suppress exec's own echo; we stream output ourselves via the listeners below
+    env: processEnv,
+    // suppress @actions/exec's command echo unless verbose or Actions debug mode is active;
+    // stdout/stderr lines are always streamed via listeners below.
+    silent: !(input.verbose || core.isDebug()),
     listeners: {
-      stdline: (data) => info(data),
-      errline: (data) => info(data),
+      stdline: (data: any) => core.info(data),
+      errline: (data: any) => core.info(data),
     },
-  }
+  } as ExecOptions
 
-  for (const command of commands) {
-    if (command.trim().length === 0) {
-      continue
-    }
+  core.debug('debug mode enabled')
 
-    info(`\x1b[1m$ ${command}\x1b[0m`) // echo the command in bold
+  let shellCommand, argFormat
 
-    // empty shell -> call the command directly (otherwise run it through the shell)
-    if (shell === '') {
-      await exec(command, [], options)
+  if (shell === '') {
+    // empty shell falls back to the platform default ('pwsh' on Windows, 'sh' on Unix-like systems).
+    if (core.platform.isWindows) {
+      shellCommand = 'pwsh'
     } else {
-      await exec(shell, ['-c', command], options)
+      shellCommand = 'sh'
+    }
+    argFormat = getArgFormat(shellCommand)
+  } else {
+    // parse shell string into executable + optional custom arguments (e.g. `"custom shell" -x {0}`).
+    argFormat = parseStringArgs(shell)
+    shellCommand = argFormat[0]
+
+    argFormat = argFormat.slice(1)
+
+    if (argFormat.length === 0) {
+      argFormat = getArgFormat(shellCommand)
     }
   }
+
+  if (argFormat.length === 0 || !isArgsContainsPlaceholder(argFormat)) {
+    throw new Error(
+      "Invalid shell option. Shell must be a valid built-in (bash, sh, cmd, powershell, pwsh) or a format string containing '{0}'"
+    )
+  }
+
+  // apply shell-specific script wrappers/directives and normalize line endings on Windows.
+  let content = fixupScript(shellCommand, commands)
+
+  if (core.platform.isWindows) {
+    content = content.replace('\r\n', '\n').replace('\n', '\r\n')
+  }
+
+  const scriptFile = await di.tmp(getFileExt(shellCommand))
+
+  // Write the script to disk, substitute `{0}` with its path, execute, and always clean up.
+  return scriptFile.handl
+    .write(Buffer.from(content, 'utf8'))
+    .then(() => scriptFile.handl.close())
+    .catch((err: any) => {
+      throw new Error('Failed to write to temporary file', { cause: err })
+    })
+    .then(() => argFormat.map((arg) => arg.replace('{0}', core.toPlatformPath(scriptFile.name))))
+    .then((args: string[]) => di.executor(shellCommand, args, options))
+    .then((exitCode: number) => {
+      if (exitCode !== 0) throw new Error(`Command failed with exit code ${exitCode}`)
+    })
+    .catch((err: any) => {
+      throw new Error('Command execution failed', { cause: err })
+    })
+    .finally(() => scriptFile.delete())
+}
+
+/**
+ * Get the shell argument format for the given script type.
+ *
+ * The implementation is based on the official actions runner:
+ * {@link https://github.com/actions/runner/blob/v2.322.0/src/Runner.Worker/Handlers/ScriptHandlerHelpers.cs#L13}
+ */
+function getArgFormat(scriptType: string): string[] {
+  switch (scriptType) {
+    case 'cmd':
+      return ['/D', '/E:ON', '/V:OFF', '/S', '/C', 'CALL', '{0}']
+    case 'powershell':
+    case 'pwsh':
+      return ['-command', ". '{0}'"]
+    case 'bash':
+      return ['--noprofile', '--norc', '-e', '-o', 'pipefail', '{0}']
+    case 'sh':
+      return ['-c', '{0}']
+    case 'python':
+      return ['{0}']
+  }
+
+  return []
+}
+
+/**
+ * Get the file extension for the given script type.
+ *
+ * The implementation is based on the official actions runner:
+ * {@link https://github.com/actions/runner/blob/v2.322.0/src/Runner.Worker/Handlers/ScriptHandlerHelpers.cs#L23}
+ */
+function getFileExt(scriptType: string) {
+  switch (scriptType) {
+    case 'cmd':
+      return '.cmd'
+    case 'powershell':
+    case 'pwsh':
+      return '.ps1'
+    case 'bash':
+    case 'sh':
+      return '.sh'
+    case 'python':
+      return '.py'
+  }
+  return ''
+}
+
+/**
+ * Fixup the script contents for the given script type.
+ *
+ * The implementation is based on the official actions runner:
+ * {@link https://github.com/actions/runner/blob/v2.322.0/src/Runner.Worker/Handlers/ScriptHandlerHelpers.cs#L51}
+ */
+function fixupScript(scriptType: string, contents: string) {
+  switch (scriptType) {
+    case 'cmd':
+      contents = `@echo off${EOL}${contents}`
+      break
+    case 'powershell':
+    case 'pwsh':
+      const prepend = "$ErrorActionPreference = 'stop'"
+      const append = 'if ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }'
+      contents = `${prepend}${EOL}${contents}${EOL}${append}`
+      break
+  }
+
+  return contents
+}
+
+/**
+ * Check if the shell argument format contains the `{0}` script path placeholder.
+ */
+function isArgsContainsPlaceholder(args: string[]) {
+  for (const arg of args) {
+    if (arg.includes('{0}')) {
+      return true
+    }
+  }
+  return false
 }
