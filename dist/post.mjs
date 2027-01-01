@@ -1,1 +1,1 @@
-import{i as e,n as t,r as n,t as r}from"./shared-common.mjs";const i=n(`post-shell`);t(n(`post`,{required:!0}),i||n(`shell`),r()).catch(e);export{};
+import{i,n,r,t}from"./shared-common.mjs";const e=r(`post-shell`);n(r(`post`,{required:!0}),e||r(`shell`),t()).catch(i);export{};

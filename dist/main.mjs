@@ -1,1 +1,1 @@
-import{i as e,n as t,r as n,t as r}from"./shared-common.mjs";t(n(`run`),n(`shell`),r()).catch(e);export{};
+import{i as e,n,r,t}from"./shared-common.mjs";n(r(`run`),r(`shell`),t()).catch(e);export{};
