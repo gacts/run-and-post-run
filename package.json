@@ -25,10 +25,10 @@
     "@actions/exec": "^3.0.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "prettier": "^3.10.1",
-    "rolldown": "^1.4.0",
-    "typescript": "^7.0.2"
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.3",
+    "rolldown": "^1.6.0",
+    "typescript": "^7.1.2"
   },
   "volta": {
     "node": "24"
